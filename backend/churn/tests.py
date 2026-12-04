@@ -15,10 +15,31 @@ from .features import week_start
 from .jobs import refresh_due
 from .learned import auc, train_for_branch
 from .models import ChurnRun, ChurnScore, Method
-from .scoring import refresh_branch, score_members
+from .features import FEATURE_KEYS
+from .scoring import level_for, refresh_branch, rule_score, score_members
 from .testing import PASSWORD, cancel, froze, member, payment, regular, staff, visits
 
 VIEW = ["view_at_risk_members", "manage_at_risk_list"]
+
+
+# Boundary values either side of the rule-based Low/Medium (30) and
+# Medium/High (55) cut-offs, from the published weights.
+class RiskLevelBoundaryTests(TestCase):
+    CASES = [
+        ({"inactivity": 0.95, "renewal_soon": 1}, 29, "Low"),
+        ({"inactivity": 1, "renewal_soon": 1}, 30, "Medium"),
+        ({"attendance_drop": 1, "inactivity": 1, "renewal_soon": 0.9}, 54, "Medium"),
+        ({"attendance_drop": 1, "inactivity": 1, "renewal_soon": 1}, 55, "High"),
+    ]
+
+    def test_scores_either_side_of_each_cut_off_get_the_right_level(self):
+        for set_signals, expected_score, expected_level in self.CASES:
+            with self.subTest(signals=set_signals):
+                sig = {key: 0 for key in FEATURE_KEYS} | set_signals
+                with mock.patch("churn.scoring.signals", return_value=sig):
+                    score, _ = rule_score({})
+                self.assertEqual(score, expected_score)
+                self.assertEqual(level_for(score, "rules"), expected_level)
 
 
 # User story (SCRUM-118): "As a branch manager, I want to view a ranked list
@@ -140,6 +161,20 @@ class LearnedModelTests(TestCase):
         self.assertTrue(all(s.method == Method.MODEL and s.model_version == model.version for s in scores))
         # Cancelled members are history, not people to call.
         self.assertFalse(scores.filter(member__status=Member.Status.CANCELLED).exists())
+
+    # Report (Chapter 3): members who asked for their data to be deleted are
+    # excluded from training.
+    def test_members_whose_data_was_deleted_are_left_out_of_training(self):
+        from members.privacy import anonymize_member
+
+        from .features import BranchHistory
+
+        people = _branch_with_history(members=12)
+        gone = people[0]
+        anonymize_member(gone)
+        history = BranchHistory.for_branch("Jnah")
+        self.assertNotIn(gone.pk, history.members)
+        self.assertEqual(len(history.members), 11)
 
     def test_refresh_now_reuses_this_weeks_model(self):
         _branch_with_history(members=40)
