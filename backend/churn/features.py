@@ -14,6 +14,9 @@ from training.models import TrainingEvent
 
 from . import config
 
+# members.privacy.anonymize_member replaces the email with this suffix.
+ANONYMIZED_EMAIL_SUFFIX = "@deleted.invalid"
+
 # The features both scoring methods use, computed "as of" a date from data
 # the app already keeps:
 #
@@ -187,7 +190,10 @@ class BranchHistory:
 
     @classmethod
     def for_branch(cls, branch):
-        return cls(Member.objects.filter(branch=branch))
+        # Members whose data was deleted at their request (SCRUM-62) are
+        # anonymized, not removed; they are left out of training and scoring
+        # so the model never learns from them.
+        return cls(Member.objects.filter(branch=branch).exclude(email__endswith=ANONYMIZED_EMAIL_SUFFIX))
 
     def cancellation_date(self, member_id):
         at = self.cancelled_at.get(member_id)
