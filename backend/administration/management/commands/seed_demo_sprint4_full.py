@@ -358,6 +358,9 @@ class Command(SprintFourSeed):
         sessions = []
         for back in (19, 12):
             starts = rules.local_datetime(today - timedelta(days=back), time(10, 0))
+            # The member personas can already have Hadi busy at 10:00 that day: take the next free half hour.
+            while PTSession.objects.filter(coach=hadi, starts_at=starts, status=PTSession.Status.BOOKED).exists():
+                starts += timedelta(minutes=30)
             session = PTSession.objects.create(
                 coach=hadi, member=lea, branch=HAMRA, starts_at=starts, ends_at=starts + timedelta(hours=1),
                 note="Squat form and conditioning", booked_at=starts - timedelta(days=3),
